@@ -3,12 +3,15 @@ import time
 
 
 class ButtonController:
-    BUTTON_MAP = {
-        20: 0,  # KEY2 -> screen index 0
-        16: 1,  # KEY3 -> screen index 1
+    DEFAULT_BUTTON_MAP = {
+        21: 0,  # KEY1 -> screen index 0
+        20: 1,  # KEY2 -> screen index 1
+        16: 2,  # KEY3 -> screen index 2
     }
+    BUTTON_MAP = DEFAULT_BUTTON_MAP
 
-    def __init__(self):
+    def __init__(self, button_map: dict[int, int] | None = None):
+        self.BUTTON_MAP = dict(self.BUTTON_MAP if button_map is None else button_map)
         self.interrupt = threading.Event()
         self.target_index: int | None = None
         self._running = True
@@ -48,7 +51,7 @@ class ButtonController:
         self._running = False
         import RPi.GPIO as GPIO
 
-        GPIO.cleanup([20, 16])
+        GPIO.cleanup(list(self.BUTTON_MAP))
 
 
 class DummyButtonController:
@@ -63,7 +66,9 @@ class DummyButtonController:
         pass
 
 
-def create_buttons(is_hardware: bool):
+def create_buttons(
+    is_hardware: bool, button_map: dict[int, int] | None = None
+):
     if is_hardware:
-        return ButtonController()
+        return ButtonController(button_map)
     return DummyButtonController()
