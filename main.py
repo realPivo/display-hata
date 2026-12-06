@@ -12,9 +12,37 @@ from screens.base import Screen, load_font
 
 log = logging.getLogger("display-hata")
 
+# How long to wait for a screen's prefetch after its turn comes up. If it is
+# still running (slow network, retries), the screen is shown with whatever data
+# it already has and the prefetch finishes in the background.
+PREFETCH_GRACE = 5  # seconds
+
+# Prefetch thread per screen index, so a slow fetch is never started twice.
+_prefetch_threads: dict[int, threading.Thread] = {}
+
 
 def has_prefetch(screen: Screen) -> bool:
     return type(screen).prefetch is not Screen.prefetch
+
+
+def start_prefetch(index: int) -> threading.Thread:
+    """Start the screen's prefetch in the background, or reuse one still running."""
+    thread = _prefetch_threads.get(index)
+    if thread is None or not thread.is_alive():
+        thread = threading.Thread(target=all_screens[index].prefetch, daemon=True)
+        thread.start()
+        _prefetch_threads[index] = thread
+    return thread
+
+
+def wait_prefetch(index: int, thread: threading.Thread) -> None:
+    thread.join(timeout=PREFETCH_GRACE)
+    if thread.is_alive():
+        log.warning(
+            "Prefetch for %s still running after %ds, showing cached data",
+            all_screens[index].name,
+            PREFETCH_GRACE,
+        )
 
 
 def show_loading(device, label: str) -> None:
@@ -52,17 +80,14 @@ def main():
     buttons = create_buttons(hardware)
 
     try:
-        all_screens[0].prefetch()
         i = 0
+        wait_prefetch(0, start_prefetch(0))
 
         while True:
             screen = all_screens[i]
 
             next_i = (i + 1) % len(all_screens)
-            prefetch_thread = threading.Thread(
-                target=all_screens[next_i].prefetch, daemon=True
-            )
-            prefetch_thread.start()
+            prefetch_thread = start_prefetch(next_i)
 
             interrupted = False
             if screen.live:
@@ -89,7 +114,7 @@ def main():
                 target = None
 
             if target is None:
-                prefetch_thread.join()
+                wait_prefetch(next_i, prefetch_thread)
                 i = next_i
                 continue
 
@@ -100,10 +125,8 @@ def main():
             if has_prefetch(target_screen):
                 show_loading(device, target_screen.name)
                 started = time.monotonic()
-                if target == next_i:
-                    prefetch_thread.join()
-                else:
-                    target_screen.prefetch()
+                thread = prefetch_thread if target == next_i else start_prefetch(target)
+                wait_prefetch(target, thread)
                 log.info(
                     "Prefetch for %s took %.1fs",
                     target_screen.name,
