@@ -75,7 +75,7 @@ sudo apt-get install -y \
 | `bf6`         | Battlefield 6 K/D ratio and kill/death counts        |
 | `map`         | ASCII art map with randomly blinking city dots       |
 | `lan`         | Number of active devices on the local network        |
-| `satellites`  | ISS overhead indicator + Galileo and Starlink counts |
+| `satellites`  | Live sky radar: Starlink and bright satellites overhead, next ISS / Tiangong pass |
 
 ## Configuration
 
@@ -97,7 +97,7 @@ cp config.example.json config.json
 | `bf6`         | object   | `username` — Battlefield 6 player name. `platform` (default `"pc"`).         |
 | `map`         | object   | No required fields. Accepts `duration`.                                       |
 | `lan`         | object   | No required fields. Accepts `duration`. Requires `nmap` installed on the Pi.  |
-| `satellites`  | object   | `lat`, `lon`, and optional `min_elevation` (degrees, default 30). Requires `N2YO_API_KEY` in `.env`. |
+| `satellites`  | object   | `lat`, `lon`, and optional `min_elevation` (degrees, default 30). No API key needed. |
 
 Every screen section accepts an optional `duration` (number) — seconds the screen stays visible before cycling to the next one. Defaults to 5.
 
@@ -201,29 +201,15 @@ The app automatically refreshes access tokens (they expire every 6 hours) and ca
 
 ## Satellites Setup
 
-The `satellites` screen requires a free N2YO API key:
+The `satellites` screen needs no API key. It downloads orbit data (TLEs) from [CelesTrak](https://celestrak.org) every 6 hours (about 600 KB, mostly Starlink), caches it in `.tle_cache/` (git-ignored) and computes satellite positions on the Pi with the `sgp4` library.
 
-1. Register at https://www.n2yo.com/api/ (free, no credit card)
-2. Copy your API key and add it to your `.env` file:
+The screen is a sky radar: the circle is the sky above you (horizon at the rim, straight overhead in the centre, north at the top) with a spinning sweep line.
 
-```
-N2YO_API_KEY=your_key_here
-```
+- Dots (2x2) are Starlinks above 20°; hollow boxes are bright satellites (CelesTrak `visual` group); a plus is the ISS; an X is Tiangong
+- **Starlink / Bright** — how many are above `min_elevation` (the dotted ring)
+- The bottom block alternates between the ISS and Tiangong: time until the next pass above 10° and the clock time of the pass, or `NOW` with the current elevation
 
-The screen shows:
-- **ISS above!** — only when the ISS is currently overhead (omitted otherwise)
-- **N Galileo** — Galileo (EU navigation) satellites above the elevation threshold
-- **N Starlink** — Starlink satellites above the elevation threshold
-
-The `min_elevation` config field (default `30`) controls the minimum elevation angle in degrees. Only satellites above this angle are counted — higher values reduce noise from satellites near the horizon.
-
-| `min_elevation` | What is counted |
-| --- | --- |
-| `0` | Entire visible sky (horizon to zenith) |
-| `30` | Satellites ≥ 30° above horizon (default) |
-| `45` | High in the sky only |
-
-Data is cached for 15 minutes to stay well within the free tier limit (1,000 requests/hour).
+If the orbit data is missing or older than 3 days (no network), the screen shows an empty radar with "No signal", the data age and when the next download is attempted. CelesTrak refuses repeated downloads of unchanged files with HTTP 403, so after a refusal the screen waits 2 hours before retrying.
 
 ## Usage
 

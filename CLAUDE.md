@@ -31,6 +31,7 @@ uv add <package>         # add a dependency
 - `pillow` — image/font rendering (pulled in by luma)
 - `psutil` — CPU usage and system metrics
 - `httpx` — HTTP client for external API calls (weather, smart bikes, ADS-B, Strava)
+- `sgp4` — satellite orbit propagation for the `satellites` radar (TLEs from CelesTrak)
 - `python-dotenv` — loads `.env` file for Strava credentials
 
 ## Architecture
@@ -56,7 +57,7 @@ The app follows a **screen-based architecture**:
 | `bf6`         | no     | yes        | Battlefield 6 K/D ratio and kill/death counts (gametools.network API, cached 15 min) |
 | `map`         | yes    | no         | ASCII art map with randomly blinking city dots       |
 | `lan`         | no     | yes        | Active device count on the local /24 subnet (nmap or ARP fallback) |
-| `satellites`  | no     | yes        | ISS overhead indicator + Galileo and Starlink counts via N2YO API (cached 15 min) |
+| `satellites`  | yes (0.1s frames) | yes | Sky radar with sweep line: Starlink / Bright counts, ISS + Tiangong next pass. Orbits from CelesTrak, positions via sgp4 (`screens/sky.py`) |
 
 ### Display Coordinates
 
@@ -74,7 +75,7 @@ The app reads `config.json` at startup (see `config.example.json` for reference)
 
 The `strava` screen reads OAuth2 credentials from a `.env` file (see `.env.example`). Mutable tokens are cached in `.strava_cache.json` (git-ignored). Run `uv run python strava_auth.py` for initial setup.
 
-The `satellites` screen reads `N2YO_API_KEY` from `.env`. Get a free key at n2yo.com/api/. Config fields: `lat`, `lon`, `min_elevation` (degrees, default 30 — only satellites ≥ 30° above the horizon are counted).
+The `satellites` screen needs no API key. TLEs are downloaded from CelesTrak every 6 h into `.tle_cache/` (git-ignored); older than 3 days it shows the offline radar. Config fields: `lat`, `lon`, `min_elevation` (degrees, default 30 — only satellites at or above it are counted). Live screens redraw every `frame_interval` seconds (default 0.5; the radar uses 0.1).
 
 ## Development vs Production
 

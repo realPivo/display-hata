@@ -95,7 +95,7 @@ def main():
                 while time.monotonic() < deadline:
                     with canvas(device) as draw:
                         screen.draw(draw, device.width, device.height)
-                    interrupted = buttons.wait(0.5)
+                    interrupted = buttons.wait(screen.frame_interval)
                     if interrupted:
                         break
             else:

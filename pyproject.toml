@@ -11,6 +11,7 @@ dependencies = [
     "python-dotenv",
     "RPi.GPIO; platform_machine == 'aarch64' or platform_machine == 'armv6l' or platform_machine == 'armv7l'",
     "spidev; platform_machine == 'aarch64' or platform_machine == 'armv6l' or platform_machine == 'armv7l'",
+    "sgp4>=2.27",
 ]
 
 [project.optional-dependencies]

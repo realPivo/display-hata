@@ -15,6 +15,8 @@ class Screen(ABC):
     interval: float = 5.0
     # Whether this screen needs continuous redrawing (e.g. ticking clock).
     live: bool = False
+    # For live screens: seconds between redraws.
+    frame_interval: float = 0.5
 
     @property
     @abstractmethod

@@ -4,3 +4,4 @@ spidev
 psutil
 httpx>=0.28.1
 python-dotenv
+sgp4

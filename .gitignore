@@ -17,3 +17,6 @@ config.json
 
 # Strava OAuth token cache
 .strava_cache.json
+
+# Satellite TLE cache (CelesTrak)
+.tle_cache/
