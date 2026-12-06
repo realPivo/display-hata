@@ -34,7 +34,9 @@ PASS_STEP = 30
 # Lowest elevation drawn on the radar. Starlinks crowd the horizon (about 95 above
 # 10 degrees vs 30 above 20), which merges into a blob on a 56 px radar.
 _DRAW_MIN_EL = {"starlink": 20, "bright": 10}
-STATIONS = {"ISS": "ISS (ZARYA)", "Tiangong": "CSS (TIANHE)"}
+# Tiangong (41.5 deg inclination) is left out: it never rises above 3 degrees at
+# latitude 58 N. Add "Tiangong": "CSS (TIANHE)" here to track it from the south.
+STATIONS = {"ISS": "ISS (ZARYA)"}
 
 _TIMEOUT = httpx.Timeout(30, connect=5)
 

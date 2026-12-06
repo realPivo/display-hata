@@ -8,7 +8,6 @@ from screens.sky import PASS_EL, SkyTracker
 _CX, _CY, _R = 28, 32, 27
 _PANEL_X = 63  # left edge of the text panel
 _SWEEP_DEG_PER_S = 90  # one turn every 4 seconds
-_STATION_SWITCH_S = 3  # seconds each station is shown in the info block
 
 
 def _polar(az: float, el: float) -> tuple[float, float]:
@@ -103,12 +102,8 @@ class SatellitesScreen(Screen):
                 continue
             x, y = _polar(*pos)
             draw.rectangle([x - 4, y - 4, x + 4, y + 4], fill="black")
-            if label == "ISS":  # plus
-                draw.line([x - 4, y, x + 4, y], fill="white")
-                draw.line([x, y - 4, x, y + 4], fill="white")
-            else:  # Tiangong: X
-                draw.line([x - 3, y - 3, x + 3, y + 3], fill="white")
-                draw.line([x - 3, y + 3, x + 3, y - 3], fill="white")
+            draw.line([x - 4, y, x + 4, y], fill="white")  # plus
+            draw.line([x, y - 4, x, y + 4], fill="white")
 
         for label, count, y in (
             ("Starlink", sky.n_starlink, 2),
@@ -120,10 +115,9 @@ class SatellitesScreen(Screen):
         self._draw_station(draw, sky)
 
     def _draw_station(self, draw, sky):
-        labels = list(sky.stations)
-        if not labels:
+        if "ISS" not in sky.stations:
             return
-        label = labels[int(time.monotonic() / _STATION_SWITCH_S) % len(labels)]
+        label = "ISS"
         pos = sky.stations[label]
         pass_ = self.tracker.next_pass(label)
         if pos is not None and pos[1] >= PASS_EL:

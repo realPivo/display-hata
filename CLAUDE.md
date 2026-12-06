@@ -57,7 +57,7 @@ The app follows a **screen-based architecture**:
 | `bf6`         | no     | yes        | Battlefield 6 K/D ratio and kill/death counts (gametools.network API, cached 15 min) |
 | `map`         | yes    | no         | ASCII art map with randomly blinking city dots       |
 | `lan`         | no     | yes        | Active device count on the local /24 subnet (nmap or ARP fallback) |
-| `satellites`  | yes (0.1s frames) | yes | Sky radar with sweep line: Starlink / Bright counts, ISS + Tiangong next pass. Orbits from CelesTrak, positions via sgp4 (`screens/sky.py`) |
+| `satellites`  | yes (0.1s frames) | yes | Sky radar with sweep line: Starlink / Bright counts, ISS next pass. Orbits from CelesTrak, positions via sgp4 (`screens/sky.py`) |
 
 ### Display Coordinates
 

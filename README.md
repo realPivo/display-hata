@@ -75,7 +75,7 @@ sudo apt-get install -y \
 | `bf6`         | Battlefield 6 K/D ratio and kill/death counts        |
 | `map`         | ASCII art map with randomly blinking city dots       |
 | `lan`         | Number of active devices on the local network        |
-| `satellites`  | Live sky radar: Starlink and bright satellites overhead, next ISS / Tiangong pass |
+| `satellites`  | Live sky radar: Starlink and bright satellites overhead, next ISS pass |
 
 ## Configuration
 
@@ -205,9 +205,9 @@ The `satellites` screen needs no API key. It downloads orbit data (TLEs) from [C
 
 The screen is a sky radar: the circle is the sky above you (horizon at the rim, straight overhead in the centre, north at the top) with a spinning sweep line.
 
-- Dots (2x2) are Starlinks above 20°; hollow boxes are bright satellites (CelesTrak `visual` group); a plus is the ISS; an X is Tiangong
+- Dots (2x2) are Starlinks above 20°; hollow boxes are bright satellites (CelesTrak `visual` group); a plus is the ISS
 - **Starlink / Bright** — how many are above `min_elevation` (the dotted ring)
-- The bottom block alternates between the ISS and Tiangong: time until the next pass above 10° and the clock time of the pass, or `NOW` with the current elevation
+- The bottom block shows the ISS: time until its next pass above 10° and the clock time of the pass, or `NOW` with the current elevation. Tiangong is not tracked: its 41.5° orbit never rises above 3° at Estonian latitudes
 
 If the orbit data is missing or older than 3 days (no network), the screen shows an empty radar with "No signal", the data age and when the next download is attempted. CelesTrak refuses repeated downloads of unchanged files with HTTP 403, so after a refusal the screen waits 2 hours before retrying.
 
