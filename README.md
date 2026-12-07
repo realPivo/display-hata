@@ -58,7 +58,7 @@ sudo apt-get install -y \
 - **Device layer** — factory that returns either a real `luma.oled.device.sh1106` or a `luma.emulator.device.pygame` device based on environment.
 - **Screen abstraction** — each screen extends `Screen` (in `screens/base.py`) and implements `draw()`. Screens have three key properties:
   - `interval: float` — many seconds this screen stays visible before the loop moves to the next one.
-  - `live: bool = False` — when `True`, the screen redraws continuously every 0.5s for its interval (e.g. ticking clock). When `False`, it draws once and sleeps.
+  - `live: bool = False` — when `True`, the screen redraws continuously every `frame_interval` seconds (default 0.5, e.g. ticking clock; the satellites radar uses 0.1 for a smooth sweep line) for its interval. When `False`, it draws once and sleeps.
   - `prefetch()` — optional hook called in a background thread while the _previous_ screen is displayed, so slow I/O (HTTP requests) completes before the screen is drawn.
 - **Screen loop** — main loop cycles through registered screens on a timer. Before each screen is shown, its `prefetch()` has already run in a background thread during the previous screen's interval.
 
@@ -203,11 +203,20 @@ The app automatically refreshes access tokens (they expire every 6 hours) and ca
 
 The `satellites` screen needs no API key. It downloads orbit data (TLEs) from [CelesTrak](https://celestrak.org) every 6 hours (about 600 KB, mostly Starlink), caches it in `.tle_cache/` (git-ignored) and computes satellite positions on the Pi with the `sgp4` library.
 
+On the Pi, check that `sgp4` installed its compiled C extension. The pure-Python fallback is about 100 times slower, which would make the scan of ~10,000 Starlinks crawl on a Pi Zero:
+
+```bash
+python -c "from sgp4.api import accelerated; print(accelerated)"   # should print True
+```
+
+The app needs write access to `.tle_cache/` in its working directory (the systemd service below runs as the owner of the repo, so this works by default) and internet access for the first download.
+
 The screen is a sky radar: the circle is the sky above you (horizon at the rim, straight overhead in the centre, north at the top) with a spinning sweep line.
 
 - Dots (2x2) are Starlinks above `min_elevation`; hollow boxes are bright satellites above 10° (CelesTrak `visual` group: Hubble, big rocket stages, ...); a plus is the ISS
 - **Starlink / Bright** — how many dots / boxes are on the radar. Starlinks are drawn only inside the dotted `min_elevation` ring, otherwise they crowd the southern horizon
-- The bottom block shows the ISS: time until its next pass above 10° and the clock time of the pass, or `NOW` with the current elevation. Tiangong is not tracked: its 41.5° orbit never rises above 3° at Estonian latitudes
+- The bottom block cycles every 3 seconds, starting with the ISS on each visit: time until its next pass above 10° and the clock time of the pass (or `NOW` with the current elevation), then each bright object currently above 10° by its CelesTrak name (mostly rocket bodies, `R/B`) with its elevation. The box of the named object gets a dot inside. Raise the screen's `duration` (e.g. 15) to see more of them
+- Tiangong is not tracked: its 41.5° orbit never rises above 3° at Estonian latitudes
 
 If the orbit data is missing or older than 3 days (no network), the screen shows an empty radar with "No signal", the data age and when the next download is attempted. CelesTrak refuses repeated downloads of unchanged files with HTTP 403, so after a refusal the screen waits 2 hours before retrying.
 
