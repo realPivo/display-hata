@@ -69,7 +69,7 @@ sudo apt-get install -y \
 | `date`        | Current date and time with ticking seconds           |
 | `weather`     | Temperature and condition via Open-Meteo API         |
 | `smart_bikes` | Bike availability at a configured Smart Bike station |
-| `adsb`        | Aircraft count within 50 km via adsb.lol / adsb.fi   |
+| `adsb`        | Aircraft radar within 50 km via adsb.lol / adsb.fi: sweep line, moving arrows, count, card cycling the closest planes (callsign, type, distance, altitude, speed), overhead alert (< 5 km), offline screen |
 | `cpu`         | CPU usage percentage                                 |
 | `strava`      | Cycling distance and goal progress via Strava API    |
 | `bf6`         | Battlefield 6 K/D ratio and kill/death counts        |
