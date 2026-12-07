@@ -7,7 +7,6 @@ import httpx
 
 from screens import radar
 from screens.base import Screen, load_font
-from screens.radar import CX as _CX, CY as _CY, R as _R
 
 PROVIDERS = [
     {
@@ -29,10 +28,22 @@ KT_TO_KMH = 1.852
 GROUND_ALT_M = 50  # below this altitude an aircraft counts as on the ground
 GROUND_SPEED_KMH = 50  # slower than this too (taxiing, parked)
 
-_PANEL_X = 63
+# Tilted ground plane: the map is an ellipse seen at a low angle, and every aircraft
+# floats above its ground position on a stalk as tall as its altitude.
+_GX, _GY, _GRX, _GRY = 64, 42, 62, 11  # ground ellipse centre and radii
+_LIFT_PX_PER_KM = 2.3  # stalk height per km of altitude
+_HEADING_SQUASH = 0.45  # north-south foreshortening applied to heading arrows
+_PLANE_ICON = [  # 12x7 plane, nose right
+    "....#.......",
+    "....##......",
+    ".#..####....",
+    "###########.",
+    ".#..####....",
+    "....##......",
+    "....#.......",
+]
 _INFO_SWITCH_S = 3  # seconds each info item is shown
 _SWEEP_DEG_PER_S = 90  # radar scan line: one turn every 4 seconds
-_COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 
 
 @dataclass
@@ -136,6 +147,10 @@ class AdsbScreen(Screen):
     # Overhead alert: any airborne aircraft closer than this (km), at any altitude
     ALERT_DIST_KM = 5
 
+    # Only aircraft at or above this altitude (km) are drawn: the cruising overflights.
+    # The overhead alert ignores it.
+    HIGH_ALT_KM = 7.0
+
     REFRESH_S = 15  # refresh data while the screen is visible
     RETRY_S = 30  # after a failed refresh
     STALE_S = 300  # data older than this is unusable
@@ -151,9 +166,6 @@ class AdsbScreen(Screen):
         self.dist_nm = int(radius_km * 0.539957)
 
         self.f10 = load_font("FreePixel.ttf", 10)
-        self.f11 = load_font("FreePixel.ttf", 11)
-        self.f14 = load_font("FreePixel.ttf", 14)
-        self.f22 = load_font("FreePixel.ttf", 22)
 
         self._lock = threading.Lock()
         self._fetching = False
@@ -163,7 +175,9 @@ class AdsbScreen(Screen):
         self._last_failed = False
         self._visit_start = 0.0
         self._last_draw = -1e9
-        self._sweep_line = radar.Sweep(_SWEEP_DEG_PER_S, self.frame_interval)
+        self._sweep_line = radar.Sweep(
+            _SWEEP_DEG_PER_S, self.frame_interval, _GX, _GY, _GRX, _GRY
+        )
 
     # -- data --
 
@@ -236,154 +250,135 @@ class AdsbScreen(Screen):
 
     # -- helpers --
 
-    def _text(self, draw, x, y, text, font, right=None, fill="white"):
-        if right is not None:
-            x = right - draw.textlength(text, font=font)
-        draw.text((x, y), text, font=font, fill=fill)
+    def _tbox(self, draw, x, y, text, right=None):
+        """Text on a black backing, so it stays readable over the map."""
+        w = draw.textlength(text, font=self.f10)
+        if right is not None:  # right-align to this x
+            x = right - w
+        draw.rectangle([x - 1, y, x + w + 1, y + 8], fill="black")
+        draw.text((x, y), text, font=self.f10, fill="white")
 
-    def _px(self, e, n):
-        k = _R / self.radius_km
-        return _CX + e * k, _CY - n * k
+    def _ground(self, v: _View) -> tuple[int, int]:
+        k = 1 / self.radius_km
+        return round(_GX + v.east * k * _GRX), round(_GY - v.north * k * _GRY)
 
-    def _frame(self, draw, height, divider=True):
-        draw.ellipse([_CX - _R, _CY - _R, _CX + _R, _CY + _R], outline="white")
-        for a in range(0, 360, 10):  # dotted ring at half range
-            r = _R / 2
+    def _air(self, v: _View) -> tuple[int, int, int]:
+        """Ground pixel plus the pixel row of the aircraft itself (lifted by altitude)."""
+        gx, gy = self._ground(v)
+        alt_km = (v.ac.alt_m or 0) / 1000
+        return gx, gy, round(gy - alt_km * _LIFT_PX_PER_KM)
+
+    def _frame(self, draw):
+        draw.ellipse([_GX - _GRX, _GY - _GRY, _GX + _GRX, _GY + _GRY], outline="white")
+        for a in range(0, 360, 6):  # dotted ring at half range
             rad = math.radians(a)
-            draw.point((round(_CX + r * math.sin(rad)), round(_CY - r * math.cos(rad))), fill="white")
-        draw.point((_CX, _CY), fill="white")  # the city
-        if divider:
-            draw.line([_PANEL_X - 3, 2, _PANEL_X - 3, height - 3], fill="white")
+            draw.point(
+                (round(_GX + _GRX / 2 * math.sin(rad)), round(_GY - _GRY / 2 * math.cos(rad))),
+                fill="white",
+            )
+        draw.point((_GX, _GY), fill="white")  # the city
 
-    def _divider(self, draw, y, x0=_PANEL_X):
-        for x in range(x0, 127, 3):
-            draw.point((x, y), fill="white")
-
-    def _fit(self, draw, s, font, width=62):
-        while s and draw.textlength(s, font=font) > width:
-            s = s[:-1]
-        return s
+    def _plane_icon(self, draw, x, y):
+        for r, row in enumerate(_PLANE_ICON):
+            for c, ch in enumerate(row):
+                if ch == "#":
+                    draw.point((x + c, y + r), fill="white")
 
     @staticmethod
-    def _compass(b):
-        return _COMPASS[round(b / 45) % 8]
+    def _screen_heading(track: float) -> float:
+        """Heading as it looks on the tilted ground: north-south is foreshortened."""
+        t = math.radians(track)
+        return math.degrees(math.atan2(math.sin(t), math.cos(t) * _HEADING_SQUASH)) % 360
 
     # -- radar drawing --
 
-    def _draw_plane(self, draw, v: _View, busy: bool = False):
-        x, y = radar.snap(*self._px(v.east, v.north))
-        a = v.ac
-        if busy and a.track is not None:  # crowded sky: one pixel + a heading pixel
-            draw.point((x, y), fill="white")
-            draw.point(radar.tick(x, y, a.track), fill="white")
-            return
-        if a.track is None:
-            draw.rectangle([x, y, x + 1, y + 1], fill="white")
-            return
-        radar.trail(draw, x, y, a.track)
-        radar.arrow(draw, x, y, a.track)
-
-    def _draw_highlight(self, draw, v: _View):
-        """The aircraft in the panel: full moving arrow on a black disc."""
-        x, y = radar.snap(*self._px(v.east, v.north))
-        draw.ellipse([x - 6, y - 6, x + 6, y + 6], fill="black", outline="white")
-        if v.ac.track is not None:
-            radar.arrow(draw, x, y, v.ac.track)
+    def _draw_plane(self, draw, v: _View, highlight: bool = False):
+        gx, gy, y = self._air(v)
+        for yy in range(y + 3, gy, 2):  # dotted stalk down to the ground
+            draw.point((gx, yy), fill="white")
+        draw.line([gx - 1, gy, gx + 1, gy], fill="white")  # shadow
+        if highlight:
+            draw.ellipse([gx - 6, y - 6, gx + 6, y + 6], fill="black", outline="white")
+        if v.ac.track is None:
+            draw.rectangle([gx, y, gx + 1, y + 1], fill="white")
         else:
-            draw.rectangle([x, y, x + 1, y + 1], fill="white")
+            radar.arrow(draw, gx, y, self._screen_heading(v.ac.track))
 
-    def _sweep(self, draw):
-        self._sweep_line.draw(draw)
+    def _draw_name(self, draw, v: _View):
+        gx, _, y = self._air(v)
+        w = draw.textlength(v.ac.callsign, font=self.f10)
+        lx = gx + 8 if gx < 64 else gx - 8 - w  # on the side with more room
+        lx = max(1, min(126 - w, lx))
+        self._tbox(draw, lx, max(0, min(55, y - 4)), v.ac.callsign)
 
     # -- screens --
 
     def _draw_offline(self, draw, height):
-        self._frame(draw, height)
+        self._frame(draw)
         self._sweep(draw)
-        draw.line([_CX - 3, _CY, _CX + 3, _CY], fill="white")
-        draw.line([_CX, _CY - 3, _CX, _CY + 3], fill="white")
+        draw.line([_GX - 3, _GY, _GX + 3, _GY], fill="white")
+        draw.line([_GX, _GY - 3, _GX, _GY + 3], fill="white")
 
         loading = self._last_attempt is None
-        self._text(draw, _PANEL_X, 3, "Loading" if loading else "No signal", self.f11)
-        self._divider(draw, 17)
-        self._text(draw, _PANEL_X, 22, "data age", self.f10)
-        self._text(draw, 0, 22, _fmt_age(self._data_age()), self.f10, right=124)
-        self._text(draw, _PANEL_X, 35, "retry", self.f10)
-        self._text(draw, 0, 35, _fmt_age(self._retry_in()), self.f10, right=124)
-        self._text(draw, _PANEL_X, 51, "fetching" if loading else "offline", self.f10)
+        self._tbox(draw, 1, 0, "Loading" if loading else "No signal")
+        self._tbox(draw, 1, height - 9, f"data {_fmt_age(self._data_age())}")
+        self._tbox(draw, 0, height - 9, f"retry {_fmt_age(self._retry_in())}", right=126)
 
-    def _draw_alert_panel(self, draw, v: _View):
-        a = v.ac
-        draw.rectangle([_PANEL_X - 3, 0, 127, 63], fill="white")
-        self._text(draw, _PANEL_X, 3, "NOW", self.f10, fill="black")
-        self._text(draw, 0, 3, f"{round(v.dist)}km {self._compass(v.brg)}", self.f10, right=125, fill="black")
-        self._text(draw, _PANEL_X, 15, self._fit(draw, a.callsign, self.f14), self.f14, fill="black")
-        self._text(draw, _PANEL_X, 31, a.type, self.f10, fill="black")
-        spd = "--" if a.gs_kmh is None else f"{round(a.gs_kmh)}km/h"
-        self._text(draw, 0, 31, spd, self.f10, right=125, fill="black")
-        num = f"{a.alt_m / 1000:.1f}"
-        wn, wu = draw.textlength(num, font=self.f22), draw.textlength("km", font=self.f10)
-        x0 = _PANEL_X + (64 - wn - 2 - wu) / 2
-        self._text(draw, x0, 42, num, self.f22, fill="black")
-        self._text(draw, x0 + wn + 2, 52, "km", self.f10, fill="black")
-
-    def _draw_card(self, draw, v: _View):
-        """Right panel describing one aircraft: callsign, type + where, altitude, speed."""
-        a = v.ac
-        self._text(draw, _PANEL_X, 1, self._fit(draw, a.callsign, self.f14, 64), self.f14)
-        where = f"{round(v.dist)}km {self._compass(v.brg)}"
-        if draw.textlength(a.type, font=self.f10) + draw.textlength(where, font=self.f10) > 60:
-            where = f"{round(v.dist)}{self._compass(v.brg)}"
-        self._text(draw, _PANEL_X, 17, a.type, self.f10)
-        self._text(draw, 0, 17, where, self.f10, right=126)
-        self._divider(draw, 29)
-        num = "--" if a.alt_m is None else f"{a.alt_m / 1000:.1f}"
-        wn, wu = draw.textlength(num, font=self.f22), draw.textlength("km", font=self.f10)
-        x0 = _PANEL_X + (64 - wn - 2 - wu) / 2
-        self._text(draw, x0, 30, num, self.f22)
-        self._text(draw, x0 + wn + 2, 40, "km", self.f10)
-        spd = "--" if a.gs_kmh is None else f"{round(a.gs_kmh)}km/h"
-        w = draw.textlength(spd, font=self.f10)
-        self._text(draw, _PANEL_X + (64 - w) / 2, 52, spd, self.f10)
+    def _sweep(self, draw):
+        self._sweep_line.draw(draw)
 
     def _draw_radar(self, draw, height):
-        views = self._views()
+        views = self._views()  # airborne, inside the radius, closest first
         alert = None
-        for v in views:  # sorted closest first
-            a = v.ac
-            if (
-                not a.on_ground
-                and a.alt_m is not None
-                and v.dist <= self.ALERT_DIST_KM
-            ):
+        for v in views:
+            if v.ac.alt_m is not None and v.dist <= self.ALERT_DIST_KM:
                 alert = v
                 break
+        high = [
+            v for v in views
+            if v.ac.alt_m is not None and v.ac.alt_m / 1000 >= self.HIGH_ALT_KM
+        ]
 
-        items = views[: self.MAX_INFO]
-        shown = None
-        if items:
+        shown = alert
+        if shown is None and high:
+            items = high[: self.MAX_INFO]
             elapsed = time.monotonic() - self._visit_start
             shown = items[int(elapsed / _INFO_SWITCH_S) % len(items)]
 
-        self._frame(draw, height, divider=alert is None)
+        self._frame(draw)
         self._sweep(draw)  # drawn first, so aircraft stay on top of it
-        busy = len(views) > self.BUSY
-        for v in views:
-            if v is not alert:
-                self._draw_plane(draw, v, busy)
-        self._text(draw, 0, 53, str(len(views)), self.f10, right=58)  # total, radar corner
-        if alert is not None:
-            self._draw_highlight(draw, alert)
-            self._draw_alert_panel(draw, alert)
-            return
-
+        drawn = high if alert is None or alert in high else high + [alert]
+        for v in sorted(drawn, key=lambda v: -v.north):  # far ones first
+            if v is not shown:
+                self._draw_plane(draw, v)
         if shown is not None:
-            self._draw_highlight(draw, shown)
-
-        if shown is not None:
-            self._draw_card(draw, shown)
+            self._draw_plane(draw, shown, highlight=True)
+            self._draw_name(draw, shown)
         else:
-            self._text(draw, _PANEL_X, 26, "all clear", self.f11)
+            w = draw.textlength("all clear", font=self.f10)
+            self._tbox(draw, (128 - w) / 2, 14, "all clear")
+
+        self._plane_icon(draw, 1, 0)
+        self._tbox(draw, 15, 0, str(len(high)))
+        self._tbox(draw, 0, 0, f"{self.HIGH_ALT_KM:.0f}km+", right=126)
+        if alert is not None:
+            a = alert.ac
+            draw.rectangle([0, height - 10, 127, height - 1], fill="white")
+            draw.text((2, height - 9), "OVERHEAD", font=self.f10, fill="black")
+            right = f"{a.callsign} {a.alt_m / 1000:.1f}km"
+            draw.text(
+                (126 - draw.textlength(right, font=self.f10), height - 9),
+                right, font=self.f10, fill="black",
+            )
+        elif shown is not None:
+            a = shown.ac
+            left = f"{a.callsign} {a.type}".strip()
+            spd = "" if a.gs_kmh is None else f" {round(a.gs_kmh)}"
+            right = f"{a.alt_m / 1000:.1f}km{spd}"
+            if draw.textlength(left, font=self.f10) + draw.textlength(right, font=self.f10) > 122:
+                right = f"{a.alt_m / 1000:.1f}km"
+            self._tbox(draw, 1, height - 9, left)
+            self._tbox(draw, 0, height - 9, right, right=126)
 
     def draw(self, draw, width, height):
         now = time.monotonic()
