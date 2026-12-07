@@ -39,14 +39,52 @@ def start_prefetch(index: int) -> threading.Thread:
     return thread
 
 
-def wait_prefetch(index: int, thread: threading.Thread) -> None:
-    thread.join(timeout=PREFETCH_GRACE)
-    if thread.is_alive():
+def wait_thread(thread: threading.Thread, timeout: float, buttons=None):
+    """Wait for `thread` for up to `timeout` seconds.
+
+    Returns early with the button action if a button is pressed meanwhile (the
+    fetch keeps running in the background and still fills the screen's cache).
+    Returns None when the thread finished or the timeout passed.
+    """
+    deadline = time.monotonic() + timeout
+    while thread.is_alive():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        if buttons is None:
+            thread.join(remaining)
+        else:
+            action = buttons.wait(min(0.05, remaining))
+            if action is not None:
+                return action
+    return None
+
+
+def wait_prefetch(index: int, thread: threading.Thread, buttons=None):
+    """Wait up to PREFETCH_GRACE for a prefetch; returns a button action if one cut it short."""
+    action = wait_thread(thread, PREFETCH_GRACE, buttons)
+    if action is None and thread.is_alive():
         log.warning(
             "Prefetch for %s still running after %ds, showing cached data",
             all_screens[index].name,
             PREFETCH_GRACE,
         )
+    return action
+
+
+def resolve_target(action, i: int) -> int | None:
+    """Turn a button action into a screen index relative to screen `i` (None = no valid target)."""
+    n = len(all_screens)
+    if action is None:
+        return None
+    if action == NEXT:
+        return (i + 1) % n
+    if action == PREV:
+        return (i - 1) % n
+    if 0 <= action < n:
+        return action
+    log.warning("Button target screen %d does not exist (only %d screens configured)", action, n)
+    return None
 
 
 def show_loading(device, label: str) -> None:
@@ -110,43 +148,40 @@ def main():
                     screen.draw(draw, device.width, device.height)
                 action = buttons.wait(screen.interval)
 
-            if action == NEXT:
-                target = next_i
-            elif action == PREV:
-                target = prev_i
-            else:
-                target = action
-            if target is not None and not 0 <= target < len(all_screens):
-                log.warning(
-                    "Button target screen %d does not exist (only %d screens configured)",
-                    target,
-                    len(all_screens),
-                )
-                target = None
-
+            target = resolve_target(action, i)
             if target is None:
-                wait_prefetch(next_i, prefetch_thread)
-                i = next_i
-                continue
+                # Timer ran out: auto-advance. A button press while waiting for
+                # the next screen's data wins over the auto-advance.
+                action = wait_prefetch(next_i, prefetch_thread, buttons)
+                target = resolve_target(action, i)
+                if target is None:
+                    i = next_i
+                    continue
 
-            # Button press: switch right away. Don't block on the background
-            # prefetch of the *next* screen unless it is the one we want.
-            target_screen = all_screens[target]
-            log.info("Switching to screen %d (%s)", target, target_screen.name)
-            if has_prefetch(target_screen):
+            # Button press: switch right away. A further press while the target
+            # is still fetching skips on from there instead of waiting.
+            while True:
+                target_screen = all_screens[target]
+                log.info("Switching to screen %d (%s)", target, target_screen.name)
+                if not has_prefetch(target_screen):
+                    break
                 started = time.monotonic()
-                thread = prefetch_thread if target == next_i else start_prefetch(target)
+                thread = start_prefetch(target)
                 # Only show the loading screen if the data isn't ready almost
                 # immediately; otherwise go straight to the screen.
-                thread.join(timeout=LOADING_DELAY)
-                if thread.is_alive():
+                action = wait_thread(thread, LOADING_DELAY, buttons)
+                if action is None and thread.is_alive():
                     show_loading(device, target_screen.name)
-                wait_prefetch(target, thread)
+                    action = wait_prefetch(target, thread, buttons)
                 log.info(
                     "Prefetch for %s took %.1fs",
                     target_screen.name,
                     time.monotonic() - started,
                 )
+                skip_to = resolve_target(action, target)
+                if skip_to is None:
+                    break
+                target = skip_to
             i = target
     except KeyboardInterrupt:
         pass
