@@ -17,6 +17,10 @@ log = logging.getLogger("display-hata")
 # it already has and the prefetch finishes in the background.
 PREFETCH_GRACE = 5  # seconds
 
+# After a button press, show the "loading..." screen only if the target's
+# prefetch is still running after this long (avoids a flash when data is ready).
+LOADING_DELAY = 0.4  # seconds
+
 # Prefetch thread per screen index, so a slow fetch is never started twice.
 _prefetch_threads: dict[int, threading.Thread] = {}
 
@@ -87,7 +91,10 @@ def main():
             screen = all_screens[i]
 
             next_i = (i + 1) % len(all_screens)
+            prev_i = (i - 1) % len(all_screens)
             prefetch_thread = start_prefetch(next_i)
+            # Warm the previous screen too, so the joystick UP is as instant as DOWN.
+            start_prefetch(prev_i)
 
             action = None
             if screen.live:
@@ -106,7 +113,7 @@ def main():
             if action == NEXT:
                 target = next_i
             elif action == PREV:
-                target = (i - 1) % len(all_screens)
+                target = prev_i
             else:
                 target = action
             if target is not None and not 0 <= target < len(all_screens):
@@ -127,9 +134,13 @@ def main():
             target_screen = all_screens[target]
             log.info("Switching to screen %d (%s)", target, target_screen.name)
             if has_prefetch(target_screen):
-                show_loading(device, target_screen.name)
                 started = time.monotonic()
                 thread = prefetch_thread if target == next_i else start_prefetch(target)
+                # Only show the loading screen if the data isn't ready almost
+                # immediately; otherwise go straight to the screen.
+                thread.join(timeout=LOADING_DELAY)
+                if thread.is_alive():
+                    show_loading(device, target_screen.name)
                 wait_prefetch(target, thread)
                 log.info(
                     "Prefetch for %s took %.1fs",
