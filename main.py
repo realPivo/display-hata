@@ -5,7 +5,7 @@ import time
 
 from luma.core.render import canvas
 
-from buttons import create_buttons
+from buttons import NEXT, PREV, create_buttons
 from device import create_device, is_raspberry_pi
 from screens import all_screens
 from screens.base import Screen, load_font
@@ -89,22 +89,26 @@ def main():
             next_i = (i + 1) % len(all_screens)
             prefetch_thread = start_prefetch(next_i)
 
-            interrupted = False
+            action = None
             if screen.live:
                 deadline = time.monotonic() + screen.interval
                 while time.monotonic() < deadline:
                     with canvas(device) as draw:
                         screen.draw(draw, device.width, device.height)
-                    interrupted = buttons.wait(screen.frame_interval)
-                    if interrupted:
+                    action = buttons.wait(screen.frame_interval)
+                    if action is not None:
                         break
             else:
                 with canvas(device) as draw:
                     screen.draw(draw, device.width, device.height)
-                interrupted = buttons.wait(screen.interval)
+                action = buttons.wait(screen.interval)
 
-            target = buttons.target_index if interrupted else None
-            buttons.target_index = None
+            if action == NEXT:
+                target = next_i
+            elif action == PREV:
+                target = (i - 1) % len(all_screens)
+            else:
+                target = action
             if target is not None and not 0 <= target < len(all_screens):
                 log.warning(
                     "Button target screen %d does not exist (only %d screens configured)",
