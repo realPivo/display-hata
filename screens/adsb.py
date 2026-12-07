@@ -364,7 +364,7 @@ class AdsbScreen(Screen):
             )
         elif shown is not None:
             a = shown.ac
-            left = f"{a.callsign} {a.type}".strip()
+            left = f"{a.type} {round(shown.dist)}km".strip()  # callsign is already on the map
             spd = "" if a.gs_kmh is None else f" {round(a.gs_kmh)}"
             right = f"{a.alt_m / 1000:.1f}km{spd}"
             if draw.textlength(left, font=self.f10) + draw.textlength(right, font=self.f10) > 122:
