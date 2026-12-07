@@ -10,7 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - **Board:** Raspberry Pi Zero 2W
 - **Display:** SH1106 OLED, 128x64 resolution, blue
-- **Interface:** I2C (primary), also supports SPI
+- **Interface:** SPI (`device.py`: port 0, device 0, DC=GPIO24, RST=GPIO25)
 - **Dev mode:** `luma.emulator` with pygame (no physical hardware needed)
 
 ## Package Manager
@@ -83,7 +83,7 @@ The device is selected at startup via CLI flags:
 
 - **`--emulator`** (or auto-detected non-Pi): `luma.emulator.device.pygame` — opens a pygame window simulating 128x64
 - **`--gif <file>`**: `luma.emulator.device.gifanim` — records frames to a GIF file (Ctrl+C to stop and save)
-- **Production (on Pi, no flags):** `luma.oled.device.sh1106` via I2C (`port=1, address=0x3C`)
+- **Production (on Pi, no flags):** `luma.oled.device.sh1106` via SPI
 
 ## Conventions
 
