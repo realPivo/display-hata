@@ -30,21 +30,24 @@ GROUND_SPEED_KMH = 50  # slower than this too (taxiing, parked)
 
 # Tilted ground plane: the map is an ellipse seen at a low angle, and every aircraft
 # floats above its ground position on a stalk as tall as its altitude.
-_GX, _GY, _GRX, _GRY = 64, 42, 62, 11  # ground ellipse centre and radii
+_GX, _GY, _GRX, _GRY = 64, 44, 62, 13  # ground ellipse centre and radii
 _LIFT_DEFAULT = 2.3  # stalk height per km of altitude before the first fit
 _LIFT_MIN, _LIFT_MAX = 1.0, 5.0  # the scale is fitted to the tallest plane within these
-_TOP_MARGIN = 8  # rows kept free above the highest aircraft
+_TOP_MARGIN = 9  # rows kept free above the highest aircraft
 _LIFT_EASE = 0.12  # share of the gap to the fitted scale closed per frame
 _HEADING_SQUASH = 0.45  # north-south foreshortening applied to heading arrows
-_PLANE_ICON = [  # 12x7 plane, nose right
-    "....#.......",
-    "....##......",
-    ".#..####....",
-    "###########.",
-    ".#..####....",
-    "....##......",
-    "....#.......",
-]
+_LEVEL_FPM = 300  # vertical rate beyond which an aircraft counts as climbing / descending
+_ICONS = {  # tiny corner icons ('#' = lit pixel)
+    "plane": [  # nose right
+        "....#.......", "....##......", ".#..####....", "###########.",
+        ".#..####....", "....##......", "....#.......",
+    ],
+    "speed": ["#..#....", ".#..#...", "..#..#..", "...#..#.", "..#..#..", ".#..#...", "#..#...."],
+    "updown": ["..#..", ".###.", "#.#.#", "..#..", "#.#.#", ".###.", "..#.."],
+    "up": ["...#...", "..###..", ".#####.", "#######"],
+    "down": ["#######", ".#####.", "..###..", "...#..."],
+    "level": ["#######", ".......", "#######"],
+}
 _INFO_SWITCH_S = 3  # seconds each info item is shown
 _SWEEP_DEG_PER_S = 90  # radar scan line: one turn every 4 seconds
 
@@ -61,6 +64,7 @@ class Aircraft:
     gs_kmh: float | None
     track: float | None
     fetched_at: float  # wall clock
+    vs_fpm: float | None = None  # vertical rate, feet per minute (+ = climbing)
 
 
 def _num(v):
@@ -84,6 +88,9 @@ def _parse(ac: dict, lat0: float, lon0: float, fetched_at: float) -> Aircraft | 
         gs is not None and gs * KT_TO_KMH < GROUND_SPEED_KMH
     ):
         on_ground = True
+    vs = _num(ac.get("baro_rate"))
+    if vs is None:
+        vs = _num(ac.get("geom_rate"))
     callsign =(ac.get("flight") or "").strip() or (ac.get("r") or "").strip() or hex_code
     return Aircraft(
         hex=hex_code,
@@ -95,6 +102,7 @@ def _parse(ac: dict, lat0: float, lon0: float, fetched_at: float) -> Aircraft | 
         on_ground=on_ground,
         gs_kmh=None if gs is None else gs * KT_TO_KMH,
         track=_num(ac.get("track")),
+        vs_fpm=vs,
         # seen_pos = seconds since the position was last updated
         fetched_at=fetched_at - (_num(ac.get("seen_pos")) or 0),
     )
@@ -278,11 +286,25 @@ class AdsbScreen(Screen):
             )
         draw.point((_GX, _GY), fill="white")  # the city
 
-    def _plane_icon(self, draw, x, y):
-        for r, row in enumerate(_PLANE_ICON):
+    @staticmethod
+    def _icon(draw, x, y, name) -> int:
+        """Draw a corner icon at its top-left corner; returns its width."""
+        rows = _ICONS[name]
+        for r, row in enumerate(rows):
             for c, ch in enumerate(row):
                 if ch == "#":
                     draw.point((x + c, y + r), fill="white")
+        return len(rows[0])
+
+    @staticmethod
+    def _vs_icon(vs_fpm: float | None) -> str:
+        if vs_fpm is None:
+            return "updown"
+        if vs_fpm > _LEVEL_FPM:
+            return "up"
+        if vs_fpm < -_LEVEL_FPM:
+            return "down"
+        return "level"
 
     @staticmethod
     def _screen_heading(track: float) -> float:
@@ -316,10 +338,11 @@ class AdsbScreen(Screen):
 
     def _draw_name(self, draw, v: _View):
         gx, _, y = self._air(v)
-        w = draw.textlength(v.ac.callsign, font=self.f10)
+        label = f"{v.ac.callsign} {v.ac.type}".strip()
+        w = draw.textlength(label, font=self.f10)
         lx = gx + 8 if gx < 64 else gx - 8 - w  # on the side with more room
         lx = max(1, min(126 - w, lx))
-        self._tbox(draw, lx, max(0, min(55, y - 4)), v.ac.callsign)
+        self._tbox(draw, lx, max(10, min(46, y - 4)), label)
 
     # -- screens --
 
@@ -366,7 +389,7 @@ class AdsbScreen(Screen):
             w = draw.textlength("all clear", font=self.f10)
             self._tbox(draw, (128 - w) / 2, 14, "all clear")
 
-        self._plane_icon(draw, 1, 0)
+        self._icon(draw, 1, 0, "plane")
         self._tbox(draw, 15, 0, str(len(high)))
         if alert is not None:
             a = alert.ac
@@ -377,15 +400,30 @@ class AdsbScreen(Screen):
                 (126 - draw.textlength(right, font=self.f10), height - 9),
                 right, font=self.f10, fill="black",
             )
+        if shown is not None and alert is None:
+            self._draw_corners(draw, shown, height)
         elif shown is not None:
-            a = shown.ac
-            left = f"{a.type} {round(shown.dist)}km".strip()  # callsign is already on the map
-            spd = "" if a.gs_kmh is None else f" {round(a.gs_kmh)}"
-            right = f"{a.alt_m / 1000:.1f}km{spd}"
-            if draw.textlength(left, font=self.f10) + draw.textlength(right, font=self.f10) > 122:
-                right = f"{a.alt_m / 1000:.1f}km"
-            self._tbox(draw, 1, height - 9, left)
-            self._tbox(draw, 0, height - 9, right, right=126)
+            self._draw_bearing(draw, shown)
+
+    def _draw_bearing(self, draw, v: _View):
+        """Top-right: arrow toward the aircraft's bearing from the city, and its distance."""
+        text = f"{round(v.dist)}km"
+        self._tbox(draw, 0, 0, text, right=126)
+        x = 126 - round(draw.textlength(text, font=self.f10)) - 9
+        draw.rectangle([x - 4, 0, x + 4, 8], fill="black")
+        radar.arrow(draw, x, 4, v.brg)
+
+    def _draw_corners(self, draw, v: _View, height):
+        a = v.ac
+        self._draw_bearing(draw, v)
+        y = height - 9
+        w = self._icon(draw, 1, y, "speed")  # bottom-left: speed
+        self._tbox(draw, w + 3, y, "--" if a.gs_kmh is None else str(round(a.gs_kmh)))
+        alt = f"{a.alt_m / 1000:.1f}km"  # bottom-right: climb/descend icon + altitude
+        self._tbox(draw, 0, y, alt, right=126)
+        name = self._vs_icon(a.vs_fpm)
+        h = len(_ICONS[name])
+        self._icon(draw, 126 - round(draw.textlength(alt, font=self.f10)) - 9, y + (8 - h) // 2, name)
 
     def draw(self, draw, width, height):
         now = time.monotonic()
