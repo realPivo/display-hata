@@ -5,7 +5,9 @@ from dataclasses import dataclass
 
 import httpx
 
+from screens import radar
 from screens.base import Screen, load_font
+from screens.radar import CX as _CX, CY as _CY, R as _R
 
 PROVIDERS = [
     {
@@ -27,8 +29,6 @@ KT_TO_KMH = 1.852
 GROUND_ALT_M = 50  # below this altitude an aircraft counts as on the ground
 GROUND_SPEED_KMH = 50  # slower than this too (taxiing, parked)
 
-# Radar geometry (left 56x56 px of the display), same as the satellites screen
-_CX, _CY, _R = 28, 32, 27
 _PANEL_X = 63
 _INFO_SWITCH_S = 3  # seconds each info item is shown
 _SWEEP_DEG_PER_S = 90  # radar scan line: one turn every 4 seconds
@@ -131,7 +131,7 @@ class _View:
 class AdsbScreen(Screen):
     name = "adsb"
     live = True
-    frame_interval = 0.1
+    frame_interval = 0.05
 
     # Overhead alert: any airborne aircraft closer than this (km), at any altitude
     ALERT_DIST_KM = 5
@@ -163,6 +163,7 @@ class AdsbScreen(Screen):
         self._last_failed = False
         self._visit_start = 0.0
         self._last_draw = -1e9
+        self._sweep_line = radar.Sweep(_SWEEP_DEG_PER_S, self.frame_interval)
 
     # -- data --
 
@@ -269,48 +270,30 @@ class AdsbScreen(Screen):
 
     # -- radar drawing --
 
-    def _arrow(self, draw, x, y, trk, size=3.5):
-        def pt(ang, r):
-            a = math.radians(ang)
-            return (x + r * math.sin(a), y - r * math.cos(a))
-
-        draw.polygon(
-            [pt(trk, size), pt(trk + 140, size * 0.85), pt(trk + 180, size * 0.2), pt(trk - 140, size * 0.85)],
-            fill="white",
-        )
-
     def _draw_plane(self, draw, v: _View, busy: bool = False):
-        x, y = self._px(v.east, v.north)
+        x, y = radar.snap(*self._px(v.east, v.north))
         a = v.ac
         if busy and a.track is not None:  # crowded sky: one pixel + a heading pixel
-            t = math.radians(a.track)
-            draw.point((round(x), round(y)), fill="white")
-            draw.point((round(x + 2 * math.sin(t)), round(y - 2 * math.cos(t))), fill="white")
+            draw.point((x, y), fill="white")
+            draw.point(radar.tick(x, y, a.track), fill="white")
             return
         if a.track is None:
-            xi, yi = int(x), int(y)
-            draw.rectangle([xi, yi, xi + 1, yi + 1], fill="white")
+            draw.rectangle([x, y, x + 1, y + 1], fill="white")
             return
-        back = math.radians(a.track + 180)
-        for k in range(1, 4):  # dotted trail behind
-            step = 2.6 * k + 1.5
-            tx, ty = x + step * math.sin(back), y - step * math.cos(back)
-            if math.hypot(tx - _CX, ty - _CY) < _R - 1:
-                draw.point((round(tx), round(ty)), fill="white")
-        self._arrow(draw, x, y, a.track)
+        radar.trail(draw, x, y, a.track)
+        radar.arrow(draw, x, y, a.track)
 
     def _draw_highlight(self, draw, v: _View):
         """The aircraft in the panel: full moving arrow on a black disc."""
-        x, y = self._px(v.east, v.north)
+        x, y = radar.snap(*self._px(v.east, v.north))
         draw.ellipse([x - 6, y - 6, x + 6, y + 6], fill="black", outline="white")
         if v.ac.track is not None:
-            self._arrow(draw, x, y, v.ac.track)
+            radar.arrow(draw, x, y, v.ac.track)
         else:
-            draw.rectangle([int(x), int(y), int(x) + 1, int(y) + 1], fill="white")
+            draw.rectangle([x, y, x + 1, y + 1], fill="white")
 
     def _sweep(self, draw):
-        a = math.radians((time.monotonic() * _SWEEP_DEG_PER_S) % 360)
-        draw.line([_CX, _CY, _CX + _R * math.sin(a), _CY - _R * math.cos(a)], fill="white")
+        self._sweep_line.draw(draw)
 
     # -- screens --
 

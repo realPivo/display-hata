@@ -38,7 +38,7 @@ uv add <package>         # add a dependency
 
 The app follows a **screen-based architecture**:
 
-- **Device layer** — factory in `device.py` that returns a real `luma.oled.device.sh1106`, a `luma.emulator.device.pygame`, or a `luma.emulator.device.gifanim` device based on CLI flags and environment
+- **Device layer** — factory in `device.py` that returns a real SH1106 (a `luma.oled.device.sh1106` subclass that packs pixels in C and only sends changed pages), a `luma.emulator.device.pygame`, or a `luma.emulator.device.gifanim` device based on CLI flags and environment
 - **Screen abstraction** — each screen extends `Screen` (in `screens/base.py`) and implements `draw()`. Screens have two key flags:
   - `live: bool = False` — when `True`, the screen redraws continuously every 0.5s for its interval (e.g. ticking clock). When `False`, it draws once and sleeps.
   - `prefetch()` — optional hook called in a background thread while the *previous* screen is displayed, so slow I/O (HTTP requests) completes before the screen is drawn.
@@ -51,13 +51,13 @@ The app follows a **screen-based architecture**:
 | `date`        | yes    | no         | Current date and time (ticking seconds)              |
 | `weather`     | no     | yes        | Temperature and condition via Open-Meteo API         |
 | `smart_bikes` | no     | yes        | Bike availability at a configured Smart Bike station |
-| `adsb`        | yes (0.1s frames) | yes | Radar of airborne aircraft within 50 km (adsb.lol / adsb.fi) with sweep line: arrows dead-reckoned along track, count in the radar corner, card cycling the closest planes (callsign, type, distance, altitude km, speed), overhead alert (< 5 km), offline screen (`screens/adsb.py`) |
+| `adsb`        | yes (0.05s frames) | yes | Radar of airborne aircraft within 50 km (adsb.lol / adsb.fi) with sweep line: arrows dead-reckoned along track, count in the radar corner, card cycling the closest planes (callsign, type, distance, altitude km, speed), overhead alert (< 5 km), offline screen (`screens/adsb.py`) |
 | `cpu`         | no     | no         | CPU usage percentage                                 |
 | `strava`      | no     | yes        | Cycling distance and goal progress via Strava API    |
 | `bf6`         | no     | yes        | Battlefield 6 K/D ratio and kill/death counts (gametools.network API, cached 15 min) |
 | `map`         | yes    | no         | ASCII art map with randomly blinking city dots       |
 | `lan`         | no     | yes        | Active device count on the local /24 subnet (nmap or ARP fallback) |
-| `satellites`  | yes (0.1s frames) | yes | Sky radar with sweep line: Starlink / Bright counts, ISS next pass. Orbits from CelesTrak, positions via sgp4 (`screens/sky.py`) |
+| `satellites`  | yes (0.05s frames) | yes | Sky radar with sweep line: Starlink / Bright counts, ISS next pass. Orbits from CelesTrak, positions via sgp4 (`screens/sky.py`) |
 
 ### Display Coordinates
 
@@ -75,7 +75,7 @@ The app reads `config.json` at startup (see `config.example.json` for reference)
 
 The `strava` screen reads OAuth2 credentials from a `.env` file (see `.env.example`). Mutable tokens are cached in `.strava_cache.json` (git-ignored). Run `uv run python strava_auth.py` for initial setup.
 
-The `satellites` screen needs no API key. TLEs are downloaded from CelesTrak every 6 h into `.tle_cache/` (git-ignored); older than 3 days it shows the offline radar. Config fields: `lat`, `lon`, `min_elevation` (degrees, default 30 — only satellites at or above it are counted). Live screens redraw every `frame_interval` seconds (default 0.5; the radar uses 0.1).
+The `satellites` screen needs no API key. TLEs are downloaded from CelesTrak every 6 h into `.tle_cache/` (git-ignored); older than 3 days it shows the offline radar. Config fields: `lat`, `lon`, `min_elevation` (degrees, default 30 — only satellites at or above it are counted). Live screens redraw every `frame_interval` seconds (default 0.5; the radars use 0.05) on a fixed beat. Radar drawing helpers (fixed-step sweep line, pixel-snapped arrows) live in `screens/radar.py`.
 
 ## Development vs Production
 

@@ -7,6 +7,7 @@ the screen is drawn. No API key, no rate limit; works offline from the cache.
 
 import logging
 import math
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,7 +31,10 @@ TIMEOUT_RETRY = 3 * 60  # seconds to wait after a timeout (usually temporary)
 FETCH_GAP = 5  # seconds between two downloads, to go easy on CelesTrak
 SCAN_EVERY = 45  # seconds between full scans of the satellite catalogue
 POSITION_EVERY = 0.5  # seconds between re-propagating the visible subset
-SCAN_MARGIN_EL = -15  # keep satellites this far below the horizon in the subset
+# Keep satellites up to this far below their drawing threshold in the subset, so
+# ones rising before the next scan still show up. Measured from the horizon this
+# held ~1200 Starlinks; from the threshold it is ~100, cheap to re-propagate.
+SCAN_MARGIN_EL = 20
 PASS_EL = 10  # degrees; a station pass counts from this elevation
 PASS_WINDOW = 24 * 3600
 PASS_STEP = 30
@@ -167,6 +171,8 @@ class SkyTracker:
         self._scan_logged = False
         self._sky = Sky()
         self._sky_at = 0.0
+        self._sky_lock = threading.Lock()
+        self._sky_updating = False
 
     # -- status --
 
@@ -194,6 +200,7 @@ class SkyTracker:
             self._download()
             self._load()
             self._scan()
+            self._update_sky()  # ready before the first frame
         except Exception:
             log.exception("satellite refresh failed")
         finally:
@@ -277,15 +284,17 @@ class SkyTracker:
         started = time.monotonic()
         frame = self.observer.frame(now)
         skip = {s.satnum for s in self._stations.values()}
-        for group, key in (("starlink", "starlink"), ("visual", "bright")):
+        for group, key, min_el in (
+            ("starlink", "starlink", self.min_elevation),
+            ("visual", "bright", BRIGHT_MIN_EL),
+        ):
             sats = [(n, s) for n, s in self._catalogue.get(group, []) if s.satnum not in skip]
-            self._subset[key] = _above(sats, frame, now, SCAN_MARGIN_EL)
+            self._subset[key] = _above(sats, frame, now, min_el - SCAN_MARGIN_EL)
         for label, sat in self._stations.items():
             pass_ = self._passes.get(label)
             if label not in self._passes or (pass_ and pass_.start <= now):
                 self._passes[label] = self._next_pass(sat, now)
         self._last_scan = now
-        self._sky_at = 0.0
         took = time.monotonic() - started
         # Logged once, then only when slow: it runs every SCAN_EVERY seconds.
         if not self._scan_logged or took > 1.0:
@@ -322,9 +331,28 @@ class SkyTracker:
         return self._passes.get(label)
 
     def sky(self) -> Sky:
+        """Latest positions. Never computes on the caller's thread: when they are
+        stale, a worker thread re-propagates them while frames keep drawing."""
+        if time.time() - self._sky_at >= POSITION_EVERY:
+            with self._sky_lock:
+                start = not self._sky_updating
+                self._sky_updating = True
+            if start:
+                threading.Thread(target=self._update_sky, daemon=True).start()
+        return self._sky
+
+    def _update_sky(self) -> None:
+        try:
+            self._compute_sky()
+        except Exception:
+            log.exception("satellite position update failed")
+            self._sky_at = time.time()  # don't retry every frame
+        finally:
+            with self._sky_lock:
+                self._sky_updating = False
+
+    def _compute_sky(self) -> None:
         now = time.time()
-        if now - self._sky_at < POSITION_EVERY:
-            return self._sky
         frame = self.observer.frame(now)
         sky = Sky()
         for key, attr in (("starlink", "starlink"), ("bright", "bright")):
@@ -338,4 +366,3 @@ class SkyTracker:
             pos = _sat_look(sat, now, frame)
             sky.stations[label] = pos if pos and pos[1] >= 0 else None
         self._sky, self._sky_at = sky, now
-        return sky

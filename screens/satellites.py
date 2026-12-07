@@ -1,11 +1,11 @@
 import math
 import time
 
+from screens import radar
 from screens.base import Screen, load_font
+from screens.radar import CX as _CX, CY as _CY, R as _R
 from screens.sky import PASS_EL, SkyTracker
 
-# Sky radar geometry (left 56x56 px of the display)
-_CX, _CY, _R = 28, 32, 27
 _PANEL_X = 63  # left edge of the text panel
 _SWEEP_DEG_PER_S = 90  # one turn every 4 seconds
 _INFO_SWITCH_S = 3  # seconds each item (ISS, then each bright object) is shown
@@ -31,7 +31,7 @@ def _fmt_age(seconds: float | None) -> str:
 class SatellitesScreen(Screen):
     name = "satellites"
     live = True
-    frame_interval = 0.1  # smooth sweep line
+    frame_interval = 0.05  # smooth sweep line
 
     def __init__(self, lat: float, lon: float, min_elevation: int = 30):
         self.min_elevation = min_elevation
@@ -42,6 +42,7 @@ class SatellitesScreen(Screen):
         self.f22 = load_font("FreePixel.ttf", 22)
         self._visit_start = 0.0  # when the screen last came up (info block starts at the ISS)
         self._last_draw = -1e9
+        self._sweep_line = radar.Sweep(_SWEEP_DEG_PER_S, self.frame_interval)
 
     def prefetch(self):
         self.tracker.refresh()
@@ -60,10 +61,7 @@ class SatellitesScreen(Screen):
         draw.line([_PANEL_X - 3, 2, _PANEL_X - 3, height - 3], fill="white")
 
     def _sweep(self, draw):
-        a = math.radians((time.monotonic() * _SWEEP_DEG_PER_S) % 360)
-        draw.line(
-            [_CX, _CY, _CX + _R * math.sin(a), _CY - _R * math.cos(a)], fill="white"
-        )
+        self._sweep_line.draw(draw)
 
     def _divider(self, draw, y):
         for x in range(_PANEL_X, 127, 3):
@@ -93,12 +91,11 @@ class SatellitesScreen(Screen):
         self._sweep(draw)
 
         for az, el in sky.starlink:  # 2x2 squares
-            x, y = _polar(az, el)
-            x, y = int(x), int(y)
+            x, y = radar.snap(*_polar(az, el))
             draw.rectangle([x, y, x + 1, y + 1], fill="white")
         shown = self._shown_item(sky)
         for i, (az, el, _) in enumerate(sky.bright):  # hollow 5x5 boxes
-            x, y = _polar(az, el)
+            x, y = radar.snap(*_polar(az, el))
             draw.rectangle([x - 3, y - 3, x + 3, y + 3], fill="black")
             draw.rectangle([x - 2, y - 2, x + 2, y + 2], outline="white")
             if shown == i:  # the one named in the info block: dot inside its box
@@ -106,7 +103,7 @@ class SatellitesScreen(Screen):
         for label, pos in sky.stations.items():
             if pos is None:
                 continue
-            x, y = _polar(*pos)
+            x, y = radar.snap(*_polar(*pos))
             draw.rectangle([x - 4, y - 4, x + 4, y + 4], fill="black")
             draw.line([x - 4, y, x + 4, y], fill="white")  # plus
             draw.line([x, y - 4, x, y + 4], fill="white")

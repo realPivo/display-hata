@@ -136,11 +136,19 @@ def main():
 
             action = None
             if screen.live:
-                deadline = time.monotonic() + screen.interval
+                # Frames on a fixed beat: the wait shrinks by however long the
+                # frame took to draw, so animations advance at an even rate.
+                start = time.monotonic()
+                deadline = start + screen.interval
+                next_frame = start
                 while time.monotonic() < deadline:
                     with canvas(device) as draw:
                         screen.draw(draw, device.width, device.height)
-                    action = buttons.wait(screen.frame_interval)
+                    next_frame += screen.frame_interval
+                    now = time.monotonic()
+                    if next_frame < now:  # fell behind: skip, don't rush to catch up
+                        next_frame = now
+                    action = buttons.wait(next_frame - now)
                     if action is not None:
                         break
             else:
