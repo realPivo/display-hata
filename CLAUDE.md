@@ -50,7 +50,7 @@ The app follows a **screen-based architecture**:
 |---------------|--------|------------|------------------------------------------------------|
 | `date`        | yes    | no         | Current date and time (ticking seconds)              |
 | `weather`     | no     | yes        | Temperature and condition via Open-Meteo API         |
-| `smart_bikes` | no     | yes        | Bike availability at a configured Smart Bike station |
+| `smart_bikes` | yes (0.05s frames) | yes | Bike and e-bike counts at a configured Smart Bike station, with a bike rolling across over the numbers |
 | `adsb`        | yes (0.05s frames) | yes | Radar of airborne aircraft within 50 km (adsb.lol / adsb.fi) with sweep line: arrows dead-reckoned along track, count in the radar corner, card cycling the closest planes (callsign, type, distance, altitude km, speed), overhead alert (< 5 km), offline screen (`screens/adsb.py`) |
 | `cpu`         | no     | no         | CPU usage percentage                                 |
 | `strava`      | no     | yes        | Cycling distance and goal progress via Strava API    |
