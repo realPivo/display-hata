@@ -32,7 +32,7 @@ GROUND_SPEED_KMH = 50  # slower than this too (taxiing, parked)
 # floats above its ground position on a stalk as tall as its altitude.
 _GX, _GY, _GRX, _GRY = 64, 44, 62, 13  # ground ellipse centre and radii
 _LIFT_DEFAULT = 2.3  # stalk height per km of altitude before the first fit
-_LIFT_MIN, _LIFT_MAX = 1.0, 5.0  # the scale is fitted to the tallest plane within these
+_LIFT_MIN, _LIFT_MAX = 1.0, 40.0  # the scale is fitted to the tallest plane within these
 _TOP_MARGIN = 9  # rows kept free above the highest aircraft
 _LIFT_EASE = 0.12  # share of the gap to the fitted scale closed per frame
 _HEADING_SQUASH = 0.45  # north-south foreshortening applied to heading arrows
