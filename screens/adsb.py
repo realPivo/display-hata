@@ -147,10 +147,6 @@ class AdsbScreen(Screen):
     # Overhead alert: any airborne aircraft closer than this (km), at any altitude
     ALERT_DIST_KM = 5
 
-    # Only aircraft at or above this altitude (km) are drawn: the cruising overflights.
-    # The overhead alert ignores it.
-    HIGH_ALT_KM = 7.0
-
     REFRESH_S = 15  # refresh data while the screen is visible
     RETRY_S = 30  # after a failed refresh
     STALE_S = 300  # data older than this is unusable
@@ -334,10 +330,7 @@ class AdsbScreen(Screen):
             if v.ac.alt_m is not None and v.dist <= self.ALERT_DIST_KM:
                 alert = v
                 break
-        high = [
-            v for v in views
-            if v.ac.alt_m is not None and v.ac.alt_m / 1000 >= self.HIGH_ALT_KM
-        ]
+        high = [v for v in views if v.ac.alt_m is not None]  # no altitude: not placeable
 
         shown = alert
         if shown is None and high:
@@ -360,7 +353,6 @@ class AdsbScreen(Screen):
 
         self._plane_icon(draw, 1, 0)
         self._tbox(draw, 15, 0, str(len(high)))
-        self._tbox(draw, 0, 0, f"{self.HIGH_ALT_KM:.0f}km+", right=126)
         if alert is not None:
             a = alert.ac
             draw.rectangle([0, height - 10, 127, height - 1], fill="white")

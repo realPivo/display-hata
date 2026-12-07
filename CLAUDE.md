@@ -51,7 +51,7 @@ The app follows a **screen-based architecture**:
 | `date`        | yes    | no         | Current date and time (ticking seconds)              |
 | `weather`     | no     | yes        | Temperature and condition via Open-Meteo API         |
 | `smart_bikes` | yes (0.05s frames) | yes | Bike and e-bike counts at a configured Smart Bike station, with a bike rolling across over the numbers |
-| `adsb`        | yes (0.05s frames) | yes | Tilted-ground-plane radar of high-altitude (>= 7 km) aircraft within 50 km (adsb.lol / adsb.fi): arrows on altitude stalks, dead-reckoned along track, sweep line, plane-icon count, name label cycling the planes with a callsign/type/altitude/speed strip, overhead alert (< 5 km, any altitude) as an inverted banner, offline screen (`screens/adsb.py`) |
+| `adsb`        | yes (0.05s frames) | yes | Tilted-ground-plane radar of airborne aircraft within 50 km (adsb.lol / adsb.fi): arrows on altitude stalks, dead-reckoned along track, sweep line, plane-icon count, name label cycling the planes with a callsign/type/altitude/speed strip, overhead alert (< 5 km) as an inverted banner, offline screen (`screens/adsb.py`) |
 | `cpu`         | no     | no         | CPU usage percentage                                 |
 | `strava`      | no     | yes        | Cycling distance and goal progress via Strava API    |
 | `bf6`         | no     | yes        | Battlefield 6 K/D ratio and kill/death counts (gametools.network API, cached 15 min) |
