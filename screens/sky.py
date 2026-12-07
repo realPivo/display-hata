@@ -19,12 +19,15 @@ log = logging.getLogger(__name__)
 
 CACHE_DIR = Path(__file__).resolve().parent.parent / ".tle_cache"
 _URL = "https://celestrak.org/NORAD/elements/gp.php?GROUP={group}&FORMAT=tle"
-GROUPS = ("starlink", "visual", "stations")
+# Small files first, so a slow Starlink download never delays the others.
+GROUPS = ("stations", "visual", "starlink")
 
 REFRESH_AFTER = 6 * 3600  # seconds; orbits barely change over this time
 MAX_AGE = 3 * 86400  # seconds; older orbit data is not trusted
 RETRY_AFTER = 15 * 60  # seconds between failed download attempts
 RATE_LIMIT_RETRY = 2 * 3600  # seconds to wait after CelesTrak refuses a request
+TIMEOUT_RETRY = 3 * 60  # seconds to wait after a timeout (usually temporary)
+FETCH_GAP = 5  # seconds between two downloads, to go easy on CelesTrak
 SCAN_EVERY = 45  # seconds between full scans of the satellite catalogue
 POSITION_EVERY = 0.5  # seconds between re-propagating the visible subset
 SCAN_MARGIN_EL = -15  # keep satellites this far below the horizon in the subset
@@ -39,7 +42,9 @@ BRIGHT_MIN_EL = 10
 # latitude 58 N. Add "Tiangong": "CSS (TIANHE)" here to track it from the south.
 STATIONS = {"ISS": "ISS (ZARYA)"}
 
-_TIMEOUT = httpx.Timeout(30, connect=5)
+# Read timeout is per chunk, not total: the large Starlink file can take a long
+# time to start arriving from CelesTrak.
+_TIMEOUT = httpx.Timeout(90, connect=10)
 
 # --- maths -----------------------------------------------------------------
 
@@ -159,6 +164,7 @@ class SkyTracker:
         self._stations: dict[str, Satrec] = {}
         self._passes: dict[str, Pass | None] = {}
         self._last_scan = 0.0
+        self._scan_logged = False
         self._sky = Sky()
         self._sky_at = 0.0
 
@@ -195,12 +201,18 @@ class SkyTracker:
 
     def _download(self) -> None:
         CACHE_DIR.mkdir(exist_ok=True)
-        now = time.time()
+        first = True
         for group in GROUPS:
             path = CACHE_DIR / f"{group}.tle"
+            now = time.time()
             fresh = path.exists() and now - path.stat().st_mtime < REFRESH_AFTER
             if fresh or now < self._next_try.get(group, 0):
                 continue
+            if not first:
+                time.sleep(FETCH_GAP)
+            first = False
+            log.info("downloading %s orbits...", group)
+            started = time.monotonic()
             try:
                 resp = httpx.get(
                     _URL.format(group=group),
@@ -214,7 +226,10 @@ class SkyTracker:
                 tmp.write_text(resp.text)
                 tmp.replace(path)
                 self._next_try.pop(group, None)
-                log.info("downloaded %s orbits (%d bytes)", group, len(resp.content))
+                log.info(
+                    "downloaded %s orbits: %d KB in %.1fs",
+                    group, len(resp.content) // 1024, time.monotonic() - started,
+                )
             except Exception as e:
                 # CelesTrak answers 403/429 when a file is requested again before
                 # it has changed (it updates about every 2 hours): back off longer.
@@ -222,9 +237,14 @@ class SkyTracker:
                     isinstance(e, httpx.HTTPStatusError)
                     and e.response.status_code in (403, 429)
                 )
-                self._next_try[group] = now + (RATE_LIMIT_RETRY if limited else RETRY_AFTER)
+                timed_out = isinstance(e, httpx.TimeoutException)
+                wait = (
+                    RATE_LIMIT_RETRY if limited else TIMEOUT_RETRY if timed_out else RETRY_AFTER
+                )
+                self._next_try[group] = time.time() + wait
                 log.warning(
-                    "orbit download for %s failed: %s: %s", group, type(e).__name__, e
+                    "orbit download for %s failed after %.1fs: %s: %s (retry in %d min)",
+                    group, time.monotonic() - started, type(e).__name__, e, wait // 60,
                 )
 
     def _load(self) -> None:
@@ -234,11 +254,15 @@ class SkyTracker:
                 mtime = path.stat().st_mtime
                 if self._loaded_mtime.get(group) == mtime:
                     continue
+                started = time.monotonic()
                 self._catalogue[group] = _parse_tle(path.read_text())
                 self._loaded_mtime[group] = mtime
                 self._last_scan = 0.0  # force a rescan with the new orbits
                 self._passes.clear()
-                log.info("loaded %d %s orbits", len(self._catalogue[group]), group)
+                log.info(
+                    "loaded %d %s orbits in %.1fs",
+                    len(self._catalogue[group]), group, time.monotonic() - started,
+                )
             except OSError:
                 continue
         by_name = {n: s for n, s in self._catalogue.get("stations", [])}
@@ -250,6 +274,7 @@ class SkyTracker:
         now = time.time()
         if not self.usable() or now - self._last_scan < SCAN_EVERY:
             return
+        started = time.monotonic()
         frame = self.observer.frame(now)
         skip = {s.satnum for s in self._stations.values()}
         for group, key in (("starlink", "starlink"), ("visual", "bright")):
@@ -261,6 +286,14 @@ class SkyTracker:
                 self._passes[label] = self._next_pass(sat, now)
         self._last_scan = now
         self._sky_at = 0.0
+        took = time.monotonic() - started
+        # Logged once, then only when slow: it runs every SCAN_EVERY seconds.
+        if not self._scan_logged or took > 1.0:
+            log.info(
+                "scan took %.2fs: %d starlink, %d bright above the horizon margin",
+                took, len(self._subset["starlink"]), len(self._subset["bright"]),
+            )
+            self._scan_logged = True
 
     def _next_pass(self, sat: Satrec, now: float) -> Pass | None:
         """Next rise above PASS_EL after the current pass (if any) has ended."""
