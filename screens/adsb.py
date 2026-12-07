@@ -31,7 +31,10 @@ GROUND_SPEED_KMH = 50  # slower than this too (taxiing, parked)
 # Tilted ground plane: the map is an ellipse seen at a low angle, and every aircraft
 # floats above its ground position on a stalk as tall as its altitude.
 _GX, _GY, _GRX, _GRY = 64, 42, 62, 11  # ground ellipse centre and radii
-_LIFT_PX_PER_KM = 2.3  # stalk height per km of altitude
+_LIFT_DEFAULT = 2.3  # stalk height per km of altitude before the first fit
+_LIFT_MIN, _LIFT_MAX = 1.0, 5.0  # the scale is fitted to the tallest plane within these
+_TOP_MARGIN = 8  # rows kept free above the highest aircraft
+_LIFT_EASE = 0.12  # share of the gap to the fitted scale closed per frame
 _HEADING_SQUASH = 0.45  # north-south foreshortening applied to heading arrows
 _PLANE_ICON = [  # 12x7 plane, nose right
     "....#.......",
@@ -171,6 +174,7 @@ class AdsbScreen(Screen):
         self._last_failed = False
         self._visit_start = 0.0
         self._last_draw = -1e9
+        self._lift = _LIFT_DEFAULT
         self._sweep_line = radar.Sweep(
             _SWEEP_DEG_PER_S, self.frame_interval, _GX, _GY, _GRX, _GRY
         )
@@ -262,7 +266,7 @@ class AdsbScreen(Screen):
         """Ground pixel plus the pixel row of the aircraft itself (lifted by altitude)."""
         gx, gy = self._ground(v)
         alt_km = (v.ac.alt_m or 0) / 1000
-        return gx, gy, round(gy - alt_km * _LIFT_PX_PER_KM)
+        return gx, gy, round(gy - alt_km * self._lift)
 
     def _frame(self, draw):
         draw.ellipse([_GX - _GRX, _GY - _GRY, _GX + _GRX, _GY + _GRY], outline="white")
@@ -285,6 +289,16 @@ class AdsbScreen(Screen):
         """Heading as it looks on the tilted ground: north-south is foreshortened."""
         t = math.radians(track)
         return math.degrees(math.atan2(math.sin(t), math.cos(t) * _HEADING_SQUASH)) % 360
+
+    def _fit_lift(self, views: list[_View]) -> None:
+        """Ease the stalk scale so the tallest aircraft just fits on screen."""
+        target = _LIFT_MAX
+        for v in views:
+            alt_km = (v.ac.alt_m or 0) / 1000
+            if alt_km > 0.1:
+                target = min(target, (self._ground(v)[1] - _TOP_MARGIN) / alt_km)
+        target = max(_LIFT_MIN, target)
+        self._lift += (target - self._lift) * _LIFT_EASE
 
     # -- radar drawing --
 
@@ -341,6 +355,7 @@ class AdsbScreen(Screen):
         self._frame(draw)
         self._sweep(draw)  # drawn first, so aircraft stay on top of it
         drawn = high if alert is None or alert in high else high + [alert]
+        self._fit_lift(drawn)
         for v in sorted(drawn, key=lambda v: -v.north):  # far ones first
             if v is not shown:
                 self._draw_plane(draw, v)
