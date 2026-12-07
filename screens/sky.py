@@ -31,9 +31,10 @@ SCAN_MARGIN_EL = -15  # keep satellites this far below the horizon in the subset
 PASS_EL = 10  # degrees; a station pass counts from this elevation
 PASS_WINDOW = 24 * 3600
 PASS_STEP = 30
-# Lowest elevation drawn on the radar. Starlinks crowd the horizon (about 95 above
-# 10 degrees vs 30 above 20), which merges into a blob on a 56 px radar.
-_DRAW_MIN_EL = {"starlink": 20, "bright": 10}
+# Starlinks are drawn and counted from min_elevation up: they crowd the horizon
+# (about 95 above 10 degrees, 12 above 30), which merges into a blob on a 56 px
+# radar. Bright objects are rare, so they are drawn and counted from 10 degrees.
+BRIGHT_MIN_EL = 10
 # Tiangong (41.5 deg inclination) is left out: it never rises above 3 degrees at
 # latitude 58 N. Add "Tiangong": "CSS (TIANHE)" here to track it from the south.
 STATIONS = {"ISS": "ISS (ZARYA)"}
@@ -99,20 +100,22 @@ def _sat_look(sat: Satrec, ts: float, frame) -> tuple[float, float] | None:
     return None if err else _look(r, frame)
 
 
-def _above(sats: list[Satrec], frame, ts: float, min_el: float) -> list[Satrec]:
-    """Satellites whose elevation is at least min_el degrees at ts."""
+def _above(
+    sats: list[tuple[str, Satrec]], frame, ts: float, min_el: float
+) -> list[tuple[str, Satrec]]:
+    """(name, satellite) pairs whose elevation is at least min_el degrees at ts."""
     jd, fr = _jd(ts)
     o, _, _, u = frame
     sin_min = math.sin(math.radians(min_el))
     found = []
-    for sat in sats:
+    for name, sat in sats:
         err, r, _ = sat.sgp4(jd, fr)
         if err:
             continue
         dx, dy, dz = r[0] - o[0], r[1] - o[1], r[2] - o[2]
         up = dx * u[0] + dy * u[1] + dz * u[2]
         if up > sin_min * math.sqrt(dx * dx + dy * dy + dz * dz):
-            found.append(sat)
+            found.append((name, sat))
     return found
 
 
@@ -140,10 +143,8 @@ class Pass:
 @dataclass
 class Sky:
     starlink: list[tuple[float, float]] = field(default_factory=list)  # (az, el)
-    bright: list[tuple[float, float]] = field(default_factory=list)
+    bright: list[tuple[float, float, str]] = field(default_factory=list)  # + name
     stations: dict[str, tuple[float, float] | None] = field(default_factory=dict)
-    n_starlink: int = 0  # above min_elevation
-    n_bright: int = 0
 
 
 class SkyTracker:
@@ -154,7 +155,7 @@ class SkyTracker:
         self._catalogue: dict[str, list[tuple[str, Satrec]]] = {}
         self._loaded_mtime: dict[str, float] = {}
         self._next_try: dict[str, float] = {}
-        self._subset: dict[str, list[Satrec]] = {"starlink": [], "bright": []}
+        self._subset: dict[str, list[tuple[str, Satrec]]] = {"starlink": [], "bright": []}
         self._stations: dict[str, Satrec] = {}
         self._passes: dict[str, Pass | None] = {}
         self._last_scan = 0.0
@@ -252,7 +253,7 @@ class SkyTracker:
         frame = self.observer.frame(now)
         skip = {s.satnum for s in self._stations.values()}
         for group, key in (("starlink", "starlink"), ("visual", "bright")):
-            sats = [s for _, s in self._catalogue.get(group, []) if s.satnum not in skip]
+            sats = [(n, s) for n, s in self._catalogue.get(group, []) if s.satnum not in skip]
             self._subset[key] = _above(sats, frame, now, SCAN_MARGIN_EL)
         for label, sat in self._stations.items():
             pass_ = self._passes.get(label)
@@ -294,17 +295,12 @@ class SkyTracker:
         frame = self.observer.frame(now)
         sky = Sky()
         for key, attr in (("starlink", "starlink"), ("bright", "bright")):
-            for sat in self._subset[key]:
+            for name, sat in self._subset[key]:
                 pos = _sat_look(sat, now, frame)
                 if pos is None:
                     continue
-                if pos[1] >= self.min_elevation:
-                    if key == "starlink":
-                        sky.n_starlink += 1
-                    else:
-                        sky.n_bright += 1
-                if pos[1] >= _DRAW_MIN_EL[key]:
-                    getattr(sky, attr).append(pos)
+                if pos[1] >= (self.min_elevation if key == "starlink" else BRIGHT_MIN_EL):
+                    getattr(sky, attr).append(pos if key == "starlink" else (*pos, name))
         for label, sat in self._stations.items():
             pos = _sat_look(sat, now, frame)
             sky.stations[label] = pos if pos and pos[1] >= 0 else None

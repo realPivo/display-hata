@@ -205,8 +205,8 @@ The `satellites` screen needs no API key. It downloads orbit data (TLEs) from [C
 
 The screen is a sky radar: the circle is the sky above you (horizon at the rim, straight overhead in the centre, north at the top) with a spinning sweep line.
 
-- Dots (2x2) are Starlinks above 20°; hollow boxes are bright satellites (CelesTrak `visual` group); a plus is the ISS
-- **Starlink / Bright** — how many are above `min_elevation` (the dotted ring)
+- Dots (2x2) are Starlinks above `min_elevation`; hollow boxes are bright satellites above 10° (CelesTrak `visual` group: Hubble, big rocket stages, ...); a plus is the ISS
+- **Starlink / Bright** — how many dots / boxes are on the radar. Starlinks are drawn only inside the dotted `min_elevation` ring, otherwise they crowd the southern horizon
 - The bottom block shows the ISS: time until its next pass above 10° and the clock time of the pass, or `NOW` with the current elevation. Tiangong is not tracked: its 41.5° orbit never rises above 3° at Estonian latitudes
 
 If the orbit data is missing or older than 3 days (no network), the screen shows an empty radar with "No signal", the data age and when the next download is attempted. CelesTrak refuses repeated downloads of unchanged files with HTTP 403, so after a refusal the screen waits 2 hours before retrying.

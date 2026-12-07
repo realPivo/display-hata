@@ -8,6 +8,7 @@ from screens.sky import PASS_EL, SkyTracker
 _CX, _CY, _R = 28, 32, 27
 _PANEL_X = 63  # left edge of the text panel
 _SWEEP_DEG_PER_S = 90  # one turn every 4 seconds
+_INFO_SWITCH_S = 3  # seconds each item (ISS, then each bright object) is shown
 
 
 def _polar(az: float, el: float) -> tuple[float, float]:
@@ -39,6 +40,8 @@ class SatellitesScreen(Screen):
         self.f11 = load_font("FreePixel.ttf", 11)
         self.f14 = load_font("FreePixel.ttf", 14)
         self.f22 = load_font("FreePixel.ttf", 22)
+        self._visit_start = 0.0  # when the screen last came up (info block starts at the ISS)
+        self._last_draw = -1e9
 
     def prefetch(self):
         self.tracker.refresh()
@@ -93,10 +96,13 @@ class SatellitesScreen(Screen):
             x, y = _polar(az, el)
             x, y = int(x), int(y)
             draw.rectangle([x, y, x + 1, y + 1], fill="white")
-        for az, el in sky.bright:  # hollow 5x5 boxes
+        shown = self._shown_item(sky)
+        for i, (az, el, _) in enumerate(sky.bright):  # hollow 5x5 boxes
             x, y = _polar(az, el)
             draw.rectangle([x - 3, y - 3, x + 3, y + 3], fill="black")
             draw.rectangle([x - 2, y - 2, x + 2, y + 2], outline="white")
+            if shown == i:  # the one named in the info block: dot inside its box
+                draw.rectangle([x - 1, y - 1, x + 1, y + 1], fill="white")
         for label, pos in sky.stations.items():
             if pos is None:
                 continue
@@ -106,13 +112,37 @@ class SatellitesScreen(Screen):
             draw.line([x, y - 4, x, y + 4], fill="white")
 
         for label, count, y in (
-            ("Starlink", sky.n_starlink, 2),
-            ("Bright", sky.n_bright, 15),
+            ("Starlink", len(sky.starlink), 2),
+            ("Bright", len(sky.bright), 15),
         ):
             self._text(draw, _PANEL_X, y + 2, label, self.f11)
             self._text(draw, 0, y, str(count), self.f14, right=126)
         self._divider(draw, 30)
-        self._draw_station(draw, sky)
+        if shown is None:
+            self._draw_station(draw, sky)
+        else:
+            self._draw_bright(draw, sky, shown)
+
+    def _shown_item(self, sky) -> int | None:
+        """What the info block shows now: None = the ISS, i = sky.bright[i].
+
+        Cycles through the ISS first, then every bright object above the horizon.
+        """
+        items: list[int | None] = [None] if "ISS" in sky.stations else []
+        items += range(len(sky.bright))
+        if not items:
+            return None
+        elapsed = time.monotonic() - self._visit_start
+        return items[int(elapsed / _INFO_SWITCH_S) % len(items)]
+
+    def _draw_bright(self, draw, sky, i):
+        _, el, name = sky.bright[i]
+        while name and draw.textlength(name, font=self.f10) > 62:
+            name = name[:-1]
+        self._text(draw, _PANEL_X, 34, name, self.f10)
+        big = f"{int(el)}°"
+        w = draw.textlength(big, font=self.f22)
+        self._text(draw, _PANEL_X + (64 - w) / 2, 43, big, self.f22)
 
     def _draw_station(self, draw, sky):
         if "ISS" not in sky.stations:
@@ -135,6 +165,10 @@ class SatellitesScreen(Screen):
         self._text(draw, _PANEL_X + (64 - w) / 2, 43, big, self.f22)
 
     def draw(self, draw, width, height):
+        now = time.monotonic()
+        if now - self._last_draw > 1.0:  # not drawn for a while: a new visit
+            self._visit_start = now
+        self._last_draw = now
         if self.tracker.usable():
             self._draw_radar(draw, height)
         else:
