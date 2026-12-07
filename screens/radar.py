@@ -20,16 +20,18 @@ class Sweep:
     runs late: the line just holds a moment longer instead of jumping ahead.
     """
 
-    def __init__(self, deg_per_s: float, frame_interval: float):
+    def __init__(self, deg_per_s: float, frame_interval: float,
+                 cx: float = CX, cy: float = CY, rx: float = R, ry: float = R):
         steps = max(8, round(360 / (deg_per_s * frame_interval)))
+        self._centre = (round(cx), round(cy))
         self._tips = [
-            (round(CX + R * math.sin(a)), round(CY - R * math.cos(a)))
+            (round(cx + rx * math.sin(a)), round(cy - ry * math.cos(a)))
             for a in (2 * math.pi * i / steps for i in range(steps))
         ]
         self._i = 0
 
     def draw(self, draw) -> None:
-        draw.line([(CX, CY), self._tips[self._i]], fill="white")
+        draw.line([self._centre, self._tips[self._i]], fill="white")
         self._i = (self._i + 1) % len(self._tips)
 
 
